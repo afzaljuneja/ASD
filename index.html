@@ -129,6 +129,7 @@ body.fs{cursor:none}body.fs.menu-open{cursor:default}
 <div class="menu" id="menu" aria-hidden="true"><div class="menu-box">
 <div class="row" data-k="theme"><span class="r-label">THEME</span><span class="r-ctrl"><b class="arr" data-d="-1">‹</b><span class="val" id="mTheme">BROWN</span><b class="arr" data-d="1">›</b></span></div>
 <div class="row" data-k="interval"><span class="r-label">AUTO REFRESH</span><span class="r-ctrl"><b class="arr" data-d="-1">‹</b><span class="val" id="mInt">5 MIN</span><b class="arr" data-d="1">›</b></span></div>
+<div class="row" data-k="corr"><span class="r-label">OUNCE CORRECTION</span><span class="r-ctrl"><b class="arr" data-d="-1">‹</b><span class="val" id="mCorr">0.00</span><b class="arr" data-d="1">›</b></span></div>
 <div class="row" data-k="zoom"><span class="r-label">ZOOM</span><span class="r-ctrl"><b class="arr" data-d="-1">‹</b><span class="val" id="mZoom">100%</span><b class="arr" data-d="1">›</b></span></div>
 <div class="icons">
 <button class="ibtn" data-k="fs" id="iFS" title="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -152,19 +153,23 @@ function loadSet(k,def){
   var v=null;
   try{v=localStorage.getItem(k)}catch(e){}
   if(v===null||v===undefined){try{var c=document.cookie.match(new RegExp('(?:^|; )'+k+'=([^;]*)'));if(c)v=c[1]}catch(e){}}
+  if(v===null||v===undefined)v=fromUrl(k);
   return(v===null||v===undefined)?def:v;
 }
+/* Backup for browsers that wipe saved data: put the settings in the page link, e.g.
+   ?theme=black&mc=1&int=5&zoom=100   (theme: brown|wine|emerald|black, mc: 1|0, int: live|5|15|30|60|off, zoom: percent) */
+function urlParam(n){var m=location.search.match(new RegExp('[?&]'+n+'=([^&#]*)'));return m?decodeURIComponent(m[1]).toLowerCase():null}
+function fromUrl(k){
+  var v;
+  if(k==='sd_theme')return urlParam('theme');
+  if(k==='sd_mc'){v=urlParam('mc');return v===null?null:((v==='0'||v==='off')?'0':'1')}
+  if(k==='sd_int'){v=urlParam('int');if(v===null)return null;var i=['live','5','15','30','60','off'].indexOf(v);return i<0?null:String(i)}
+  if(k==='sd_zoom'){v=parseFloat(urlParam('zoom'));return isNaN(v)?null:String(v/100)}
+  return null;
+}
 var THEMES=['brown','wine','emerald','black'];
-function saveTheme(t){
-  try{localStorage.setItem('sd_theme',t)}catch(e){}
-  try{document.cookie='sd_theme='+t+';max-age=31536000;path=/;SameSite=Lax'}catch(e){}
-}
-function loadTheme(){
-  var t=null;
-  try{t=localStorage.getItem('sd_theme')}catch(e){}
-  if(!t){try{var c=document.cookie.match(/(?:^|; )sd_theme=([a-z]+)/);if(c)t=c[1]}catch(e){}}
-  return t||'brown';
-}
+function saveTheme(t){saveSet('sd_theme',t)}
+function loadTheme(){return loadSet('sd_theme','brown')}
 function setTheme(t){
   if(THEMES.indexOf(t)<0)t='brown';
   document.documentElement.setAttribute('data-theme',t);
@@ -181,6 +186,10 @@ function applyZoom(){var w=window.innerWidth||document.documentElement.clientWid
 function zoom(d){scale=Math.max(.5,Math.min(1.5,Math.round((scale+d)*100)/100));saveSet('sd_zoom',scale);applyZoom()}
 addEventListener('resize',applyZoom);addEventListener('orientationchange',applyZoom);setInterval(applyZoom,3000);
 var mcOn=loadSet('sd_mc','1')!=='0';
+var corr=(function(){var v=parseFloat(loadSet('sd_corr','0'));return isNaN(v)?0:Math.max(-100,Math.min(100,v))})();
+var cstep=0.5; /* each press changes the ounce by 0.50 */
+var lastRaw=null;
+function fmtCorr(){return corr===0?'0.00':((corr>0?'+':'-')+Math.abs(corr).toFixed(2))}
 function toggleMC(){['bodyEN','bodyAR'].forEach(function(id){document.getElementById(id).classList.toggle('hide-mc',!mcOn)});}
 function fsEl(){return document.fullscreenElement||document.webkitFullscreenElement||null}
 function reqFS(){var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen||e.mozRequestFullScreen||e.msRequestFullscreen;if(!f)return;try{var r=f.call(e);if(r&&r.catch)r.catch(function(){});return r}catch(x){}}
@@ -193,7 +202,8 @@ const modes=[{id:'live',text:'LIVE'},{id:'5',text:'5 MIN',val:5},{id:'15',text:'
 let modeIndex=(function(){var v=parseInt(loadSet('sd_int','1'),10);return(v>=0&&v<modes.length)?v:1})(),fetchTimer=null,retryTimer=null,lastStamp=null; /* default: 5 MIN */
 function stepInterval(d){modeIndex=(modeIndex+d+modes.length)%modes.length;saveSet('sd_int',modeIndex);var il=document.getElementById('mInt');if(il)il.textContent=modes[modeIndex].text;if(fetchTimer)clearInterval(fetchTimer);fetchTimer=null;clearTimeout(retryTimer);const m=modes[modeIndex];if(m.id==='off')return;if(m.id==='live')fetchTimer=setInterval(load,60000);else fetchTimer=setInterval(load,m.val*60000);load()}
 
-function render(p){
+function render(raw,keep){
+  lastRaw=raw;var p=raw+corr;
   /* Sattardina formulas (unchanged) */
   const g24=(p*1.4485+15)/116.64,g22=g24*0.921,g21=g24*0.880,g18=g24*0.755,tola21=g21*11.664,f=x=>x.toFixed(3);
   const set=(id,v)=>document.getElementById(id).textContent=v;
@@ -202,7 +212,7 @@ function render(p){
   set('ozAR',toAr(p.toFixed(2)));set('tolaAR',toAr(tola21.toFixed(2)));
   set('arK22',toAr(f(g22)));set('arK21',toAr(f(g21)));set('arK18',toAr(f(g18)));
   const stamp=new Date().toLocaleString('en-US',{timeZone:'Asia/Muscat',year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  lastStamp=stamp;set('updEN','Last updated: '+stamp);set('updAR','آخر تحديث: '+toAr(stamp));
+  if(!keep){lastStamp=stamp;set('updEN','Last updated: '+stamp);set('updAR','آخر تحديث: '+toAr(stamp));}
 }
 var fails=0;
 function load(){
@@ -249,6 +259,7 @@ var menuOpen=false,zone='list',ti=0,li=0,menuTimer=null;
 function menuRows(){return document.querySelectorAll('#menu .row')}
 function menuIcons(){return document.querySelectorAll('#menu .ibtn')}
 function updateMenu(){
+  var mc=document.getElementById('mCorr');if(mc)mc.textContent=fmtCorr();
   var ic=menuIcons(),i;
   for(i=0;i<ic.length;i++){
     var k=ic[i].getAttribute('data-k'),b=ic[i];
@@ -267,6 +278,10 @@ function menuAction(k,d){
   if(k==='theme')stepTheme(d||1);
   else if(k==='mc'){mcOn=!mcOn;saveSet('sd_mc',mcOn?'1':'0');toggleMC()}
   else if(k==='interval')stepInterval(d||1);
+  else if(k==='corr'){
+    if(d===0)corr=0;else corr=Math.max(-100,Math.min(100,Math.round((corr+d*cstep)*100)/100));
+    saveSet('sd_corr',corr);if(lastRaw!==null)render(lastRaw,true);
+  }
   else if(k==='zoom')zoom(d<0?-.05:.05);
   else if(k==='fs')toggleFS();
   else if(k==='refresh'){load();closeMenu();return}
