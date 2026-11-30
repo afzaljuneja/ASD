@@ -163,7 +163,7 @@ function fromUrl(k){
   var v;
   if(k==='sd_theme')return urlParam('theme');
   if(k==='sd_mc'){v=urlParam('mc');return v===null?null:((v==='0'||v==='off')?'0':'1')}
-  if(k==='sd_int'){v=urlParam('int');if(v===null)return null;var i=['live','5','15','30','60','off'].indexOf(v);return i<0?null:String(i)}
+  if(k==='sd_int2'){v=urlParam('int');if(v===null)return null;var i=['live','5','15','30','60','off'].indexOf(v);return i<0?null:String(i)}
   if(k==='sd_zoom'){v=parseFloat(urlParam('zoom'));return isNaN(v)?null:String(v/100)}
   return null;
 }
@@ -199,8 +199,8 @@ function goSlide(n){cur=n;document.getElementById('track').style.transform='tran
 setInterval(()=>goSlide(cur===0?1:0),30000);
 
 const modes=[{id:'live',text:'LIVE'},{id:'5',text:'5 MIN',val:5},{id:'15',text:'15 MIN',val:15},{id:'30',text:'30 MIN',val:30},{id:'60',text:'1 HR',val:60},{id:'off',text:'OFF'}];
-let modeIndex=(function(){var v=parseInt(loadSet('sd_int','1'),10);return(v>=0&&v<modes.length)?v:1})(),fetchTimer=null,retryTimer=null,lastStamp=null; /* default: 5 MIN */
-function stepInterval(d){modeIndex=(modeIndex+d+modes.length)%modes.length;saveSet('sd_int',modeIndex);var il=document.getElementById('mInt');if(il)il.textContent=modes[modeIndex].text;if(fetchTimer)clearInterval(fetchTimer);fetchTimer=null;clearTimeout(retryTimer);const m=modes[modeIndex];if(m.id==='off')return;if(m.id==='live')fetchTimer=setInterval(load,60000);else fetchTimer=setInterval(load,m.val*60000);load()}
+let modeIndex=(function(){var v=parseInt(loadSet('sd_int2','2'),10);return(v>=0&&v<modes.length)?v:2})(),fetchTimer=null,retryTimer=null,lastStamp=null; /* default: 5 MIN */
+function stepInterval(d){modeIndex=(modeIndex+d+modes.length)%modes.length;saveSet('sd_int2',modeIndex);var il=document.getElementById('mInt');if(il)il.textContent=modes[modeIndex].text;if(fetchTimer)clearInterval(fetchTimer);fetchTimer=null;clearTimeout(retryTimer);const m=modes[modeIndex];if(m.id==='off')return;if(m.id==='live')fetchTimer=setInterval(load,60000);else fetchTimer=setInterval(load,m.val*60000);load()}
 
 function render(raw,keep){
   lastRaw=raw;var p=raw+corr;
@@ -215,9 +215,13 @@ function render(raw,keep){
   if(!keep){lastStamp=stamp;set('updEN','Last updated: '+stamp);set('updAR','آخر تحديث: '+toAr(stamp));}
 }
 var fails=0;
+/* PRICE SOURCE (temporary): 'goldapi' = goldapi.io with key fallback.  Change to 'gold-api' to go back to the original gold-api.com */
+var SOURCE='goldapi';
+var GOLDAPI_KEYS=['goldapi-h1s19mkylgyry-io','goldapi-c1v6w5sml0otz2o-io','goldapi-1ezyxdsml4aps68-io','goldapi-h5rolsmkzbgcc5-io'];
+var keyIdx=parseInt(loadSet('sd_key','0'),10);if(!(keyIdx>=0&&keyIdx<GOLDAPI_KEYS.length))keyIdx=0;
 function load(){
   clearTimeout(retryTimer);
-  var done=false,x=new XMLHttpRequest();
+  var done=false;
   function fail(why){
     if(done)return;done=true;
     fails++;console.error('rate load failed:',why);
@@ -228,20 +232,35 @@ function load(){
     }
     if(modes[modeIndex].id!=='off')retryTimer=setTimeout(load,fails<3?15000:60000);
   }
-  try{
-    x.open('GET','https://api.gold-api.com/price/XAU',true);
-    x.timeout=15000;
-    x.onload=function(){
-      if(done)return;
-      if(x.status<200||x.status>=300)return fail('HTTP '+x.status);
-      var d;try{d=JSON.parse(x.responseText)}catch(e){return fail('bad data')}
-      if(!d.price||isNaN(d.price))return fail('bad data');
-      done=true;fails=0;render(+d.price);
-    };
-    x.onerror=function(){fail('network')};
-    x.ontimeout=function(){fail('timeout')};
-    x.send();
-  }catch(e){fail('error')}
+  function good(price){done=true;fails=0;if(SOURCE==='goldapi')saveSet('sd_key',keyIdx);render(price)}
+  function check(x){
+    if(x.status<200||x.status>=300)return 'HTTP '+x.status;
+    var d;try{d=JSON.parse(x.responseText)}catch(e){return 'bad data'}
+    if(!d.price||isNaN(d.price))return 'bad data';
+    return +d.price;
+  }
+  function send(url,key,onBad){
+    var x=new XMLHttpRequest();
+    try{
+      x.open('GET',url,true);
+      if(key)x.setRequestHeader('x-access-token',key);
+      x.timeout=15000;
+      x.onload=function(){if(done)return;var r=check(x);if(typeof r==='number')good(r);else onBad(r)};
+      x.onerror=function(){if(!done)fail('network')};
+      x.ontimeout=function(){if(!done)fail('timeout')};
+      x.send();
+    }catch(e){fail('error')}
+  }
+  if(SOURCE==='gold-api'){send('https://api.gold-api.com/price/XAU',null,fail);return}
+  /* goldapi.io: if this key fails, the next key is tried */
+  var tried=0;
+  (function go(){
+    send('https://www.goldapi.io/api/price/XAU/USD',GOLDAPI_KEYS[keyIdx],function(why){
+      tried++;
+      if(tried<GOLDAPI_KEYS.length){keyIdx=(keyIdx+1)%GOLDAPI_KEYS.length;go()}
+      else fail(why+', all keys');
+    });
+  })();
 }
 addEventListener('online',function(){load()});
 
