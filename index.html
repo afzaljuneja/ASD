@@ -216,7 +216,7 @@ function render(raw,keep){
 }
 var fails=0;
 /* PRICE SOURCE (temporary): 'goldapi' = goldapi.io with key fallback.  Change to 'gold-api' to go back to the original gold-api.com */
-var SOURCE='gold-api';
+var SOURCE='goldapi';
 var GOLDAPI_KEYS=['goldapi-h1s19mkylgyry-io','goldapi-c1v6w5sml0otz2o-io','goldapi-1ezyxdsml4aps68-io','goldapi-h5rolsmkzbgcc5-io'];
 var keyIdx=parseInt(loadSet('sd_key','0'),10);if(!(keyIdx>=0&&keyIdx<GOLDAPI_KEYS.length))keyIdx=0;
 function load(){
